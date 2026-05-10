@@ -1,0 +1,406 @@
+================================================================================
+  DUCKDUCKPLAY - C++ Music Player (SFML Edition)
+  Documentation
+================================================================================
+
+TABLE OF CONTENTS
+  1. Overview
+  2. Architecture & Data Structures
+  3. Audio Engine
+  4. Song Library (CSV Manager)
+  5. Playback Controls
+  6. Playlist Manager
+  7. KTV / Lyrics Mode
+  8. Play History & Wrapped
+  9. UI / UX Design & Color System
+  10. How to Add New KTV Songs
+  11. How to Compile
+  12. File Reference
+
+================================================================================
+1. OVERVIEW
+================================================================================
+
+duckduckplay is a terminal-based music player written in C++ that uses SFML
+for audio playback. Features include:
+
+  - Browse songs with UP/DOWN arrow keys
+  - Play, Pause, Stop, Next, Previous, Random playback
+  - Seek forward/backward 10 seconds (LEFT/RIGHT arrows)
+  - Shuffle library (keeps current song at top)
+  - Custom Playlist Manager (create/rename/delete playlists)
+  - Search by title, artist, or genre
+  - Sort by title, artist, year, or duration
+  - KTV / Karaoke mode with synchronized timed lyrics
+  - Play history recording with "Wrapped" statistics
+  - Add and delete songs from library
+  - Rich ANSI color UI throughout
+
+================================================================================
+2. ARCHITECTURE & DATA STRUCTURES
+================================================================================
+
+2a. Song
+  Fields: title, artist, album, genre, duration ("MM:SS"), filePath, year,
+          playCount (session-only)
+  Method: durationSeconds() - parses "MM:SS" to total seconds
+
+2b. Node (doubly-linked circular list)
+  Fields: song (Song), next (Node*), prev (Node*)
+  The head->prev points to the tail, and tail->next points to head.
+
+2c. LyricLine
+  Fields: verse (string), startSec (int), endSec (int, -1 = until song ends)
+
+2d. Playlist
+  Fields: name (string), songKeys (vector<string>)
+  Keys are "Title|Artist" strings for cross-referencing.
+
+2e. KtvEntry
+  Fields: songTitle (string), csvFile (string)
+  Maps a song title to its lyrics CSV file path.
+
+2f. Linked List Operations
+  - insertAtEnd: inserts new node between tail and head
+  - removeNode: bridges prev->next and next->prev, deletes node
+  - shuffleList: Fisher-Yates shuffle by swapping song data between nodes
+  - selectionSort: selection sort by title/artist/year/duration
+
+================================================================================
+3. AUDIO ENGINE
+================================================================================
+
+The AudioEngine class wraps SFML's sf::Music object:
+
+  load(path)       Load MP3 file. Skips if already loaded and not stopped.
+  play()           Start playback.
+  pause()          Pause playback.
+  resume()         Resume playback (same as play()).
+  stop()           Stop and unload.
+  seek(seconds)    Jump to position (clamped >= 0).
+  isPlaying()      Returns true if audio is playing.
+  isPaused()       Returns true if audio is paused.
+  isStopped()      Returns true if audio is stopped.
+  elapsedSeconds() Returns current position in seconds.
+
+================================================================================
+4. SONG LIBRARY (CSV Manager)
+================================================================================
+
+The CSVManager class handles data/playlist.csv with format:
+  Title,Artist,Album,Genre,Year,Duration,FilePath
+
+  ensureCSV()     Creates CSV with header if missing.
+  loadSongs()     Reads all songs into an array (up to MAX_SONGS=500).
+  saveSong()      Appends one song to the CSV.
+  rewriteAll()    Rewrites entire CSV from the linked list.
+  isDuplicate()   Checks duplicate by title+artist (case-insensitive).
+
+Songs are auto-loaded at startup into the circular linked list.
+
+================================================================================
+5. PLAYBACK CONTROLS
+================================================================================
+
+Keybindings in the main screen:
+
+  UP/DOWN          Browse song list (moves highlight)
+  LEFT/RIGHT       Seek -10s / +10s in current song
+  ENTER            Play highlighted song
+  SPACE            Toggle pause/resume
+  N                Next song
+  B                Previous song
+  S                Stop playback
+  R                Random song
+  H                Shuffle library
+  A                Add new song
+  7                Delete highlighted song
+  F                Search by title/artist/genre
+  O                Sort menu (Title/Artist/Year/Duration)
+  P                Playlist Manager
+  K                KTV / Lyrics Mode
+  W                Wrapped (play history summary)
+  Q / Escape       Quit
+
+================================================================================
+6. PLAYLIST MANAGER
+================================================================================
+
+6a. Main Menu (press P from main screen)
+  - [N] New Playlist   - prompts for name
+  - [R] Rename        - select by number, enter new name
+  - [D] Delete        - select by number, Y/N confirmation
+  - [1]-[9] Select    - browse songs inside a playlist
+  - [0] Back          - return to main screen
+
+6b. Inside a Playlist (showPlaylistSongs)
+  - UP/DOWN           Browse songs
+  - ENTER             Play highlighted song (auto-launches KTV if lyrics exist)
+  - [A] Add songs     Shows all library songs NOT already in playlist
+  - [R] Remove        Remove a song from playlist by number
+  - [C] Clear         Remove all songs from playlist
+  - [S] Stop          Stop playback
+  - [SPACE]           Toggle pause/resume
+  - [K] KTV Mode      Enter KTV selection screen
+  - [0] Back          Return to playlist manager
+
+6c. Implementation Details
+  - Playlists are stored in-memory only (vector<Playlist>).
+  - NOT persisted to disk -- playlists are lost on exit.
+  - Each song is stored as a "Title|Artist" key string.
+  - Removing a song from the library also removes it from all playlists.
+
+================================================================================
+7. KTV / LYRICS MODE
+================================================================================
+
+7a. Overview
+  KTV mode displays synchronized timed lyrics while a song plays, like a
+  karaoke machine. The display shows:
+    - A header with "KTV - Song Title"
+    - A stage area (bounded by dashes) with centered lyrics
+    - A progress bar with elapsed/total time
+    - Control hints
+
+7b. Lyrics File Format
+  CSV files in the lyrics/ directory, each row:
+    Verse text,Start time (MM:SS),End time (MM:SS or END)
+
+  Example (lifetime.csv):
+    Was there a lifetime waiting for us,0:00,0:08
+    In a world where I was yours,0:08,0:14
+    All this time I have been yours,4:36,END
+
+7c. KTV Song Registration (ktvLibrary[])
+  All KTV songs are registered in a static array at the top of the file:
+
+    KtvEntry ktvLibrary[] = {
+        { "Alipin", "lyrics/alipin.csv" },
+        { "Breakin' My Heart", "lyrics/breakin_my_heart.csv" },
+        { "Human Nature", "lyrics/human_nature.csv" },
+        { "Incomplete", "lyrics/incomplete.csv" },
+        { "Knocks Me Off My Feet", "lyrics/knocks_me_off_my_feet.csv" },
+        { "Lead Me Lord", "lyrics/lead_me_lord.csv" },
+        { "Lifetime", "lyrics/lifetime.csv" },
+        { "Never Gonna Give You Up", "lyrics/never_gonna_give_you_up.csv" },
+        { "On Bended Knee", "lyrics/on_bended_knee.csv" },
+        { "Rude", "lyrics/rude.csv" },
+        { "Shape of My Heart", "lyrics/shape_of_my_heart.csv" },
+        { "Wannabe", "lyrics/wannabe.csv" }
+    };
+
+  Total: 12 songs. KTV_COUNT auto-computed via sizeof.
+
+7d. How KTV is Triggered
+
+  Option A: Press [K] from main screen
+    - Shows numbered list of all 12 registered songs
+    - User selects a song number
+    - Program searches playlist for the matching song title
+    - If found: loads lyrics, starts playback, enters KTV loop
+    - If not found: shows error "Song not in your playlist"
+
+  Option B: Auto-launch when playing
+    - When ENTER is pressed on a song, maybeLaunchKtv() checks:
+      1. Does the song title match any ktvLibrary entry?
+      2. (Fallback) Does a lyrics/NAME.csv exist matching the audio filename?
+    - If yes: launches KTV automatically
+
+7e. KTV Loop (runKtvLoop)
+  - Polls every 200ms for current playback position
+  - Looks up current lyric via LyricsEngine::getLine()
+  - Word-wraps long lyrics to fit stage width
+  - Redraws the KTV screen
+  - Handles LEFT/RIGHT seek and SPACE pause
+  - Any other key exits back to the previous screen
+
+7f. LyricsEngine Class
+  load(filePath)     Opens CSV, parses LyricLine structs.
+  getLine(seconds)   Returns verse text at given time, or "" for instrumental.
+  loaded()           Returns true if lyrics were loaded successfully.
+
+================================================================================
+8. PLAY HISTORY & WRAPPED
+================================================================================
+
+8a. History Recording
+  Every time a song starts playing, HistoryManager::record() appends a line to
+  data/history.csv: Title,Artist,Genre,Timestamp
+  The file is auto-created with a header row on first play.
+
+8b. Wrapped Summary (press W)
+  Reads all history entries and shows:
+    - Total plays recorded
+    - Most played song (with play count)
+    - Favorite artist (most plays)
+    - Top genre (most plays)
+    - Full ranked list of all songs by play count (descending)
+  Uses bubble sort on a map<string,int> for the ranking.
+
+================================================================================
+9. UI / UX DESIGN & COLOR SYSTEM
+================================================================================
+
+9a. ANSI Color Constants
+  RST  = \033[0m    Reset all attributes
+  BOLD = \033[1m    Bold / bright
+  DIM  = \033[2m    Dim / faint text
+  RED  = \033[31m   Green foreground
+  GRN  = \033[32m   Red foreground
+  YEL  = \033[33m   Yellow foreground
+  BLU  = \033[34m   Blue foreground
+  MAG  = \033[35m   Magenta foreground
+  CYN  = \033[36m   Cyan foreground
+  WHT  = \033[37m   White foreground
+  BRED = \033[91m   Bright red foreground
+  BGRN = \033[92m   Bright green foreground
+  BYEL = \033[93m   Bright yellow foreground
+  BBLU = \033[94m   Bright blue foreground
+  BMAG = \033[95m   Bright magenta foreground
+  BCYN = \033[96m   Bright cyan foreground
+  BWHT = \033[97m   Bright white foreground
+
+9b. Helper Functions
+
+  stripAnsi(string)
+    Strips \033[...m escape sequences from a string to calculate visible
+    text length for centering (ANSI codes are invisible but count as bytes).
+
+  printCentered(text)
+    Centers text within SCREEN_WIDTH (70) columns. Uses stripAnsi() to
+    get the visible width, calculates padding, clears rest of line.
+
+  printRule(char)
+    Prints a full-width horizontal line in cyan.
+
+9c. Main Screen Color Scheme
+
+  HEADER:
+    Borders:        Cyan (=)
+    Title:          Bold Yellow "C++ Music Player"
+
+  NOW PLAYING:
+    Song info:      Bold Green
+    Elapsed time:    Yellow
+    Progress (#):    Green
+    Remaining (-):   Cyan
+    Remaining time:  Yellow
+    Status:          Green [PLAYING] / Yellow [PAUSED] / Red [ENDED]
+
+  SONG LIST:
+    Browsed + Playing:   Bold Magenta
+    Browsed only:        Bold White
+    Playing only:        Green
+    "More above/below":  Dim
+    Empty list:          Dim Yellow
+    Separator rules:     Cyan
+
+  FOOTER CONTROLS:
+    Key shortcuts:       Cyan (e.g. [UP/DOWN], [ENTER])
+    Descriptions:        Default (white)
+    Bottom border:       Cyan
+
+9d. KTV Screen Color Scheme
+
+    Header "KTV":         Bold Magenta
+    Song title:           Bold Yellow
+    Stage borders:        Cyan
+    Lyrics text:          Bold Bright Yellow
+    Control hints:        Dim
+    Progress bar:         Same as main screen (Yellow/Green/Cyan)
+
+9e. Menu Color Scheme
+
+    Section titles:       Bold Yellow
+    Numbered options:     Cyan brackets [N]
+    "Cancel" / "[0]":     Dim
+    Wrapped summary:      Bold Yellow title, Cyan borders
+
+9f. Implementation Notes
+
+  - printCentered() was modified to use stripAnsi() so colored text is
+    correctly centered despite invisible escape sequences.
+  - The cursor is hidden during playback and shown only during text input.
+  - The screen redraws in-place using SetConsoleCursorPosition (no flicker)
+    after the initial full clear.
+  - Song rows that would be too long are truncated with "..." to fit the
+    SCREEN_WIDTH boundary.
+  - Arrow key handling was changed from 'char' to 'int' to fix a bug where
+    the signed char cast (default on MinGW) caused value 224 to become -32,
+    breaking extended key detection.
+
+================================================================================
+10. HOW TO ADD NEW KTV SONGS
+================================================================================
+
+  Step 1: Create a lyrics CSV file in the lyrics/ folder
+          Format: Verse text,Start (MM:SS),End (MM:SS or END)
+          Example: Hello world,0:05,0:10
+
+  Step 2: Add an entry to the ktvLibrary[] array (around line 107)
+          { "Song Title", "lyrics/filename.csv" },
+          The song title must match (case-insensitive substring match) the
+          title in data/playlist.csv.
+
+  Step 3: Make sure the corresponding MP3 exists in the music/ folder and
+          is registered in data/playlist.csv.
+
+  Step 4: Recompile. The new song will appear in the KTV list automatically
+          (KTV_COUNT is auto-calculated).
+
+================================================================================
+11. HOW TO COMPILE
+================================================================================
+
+  Requirements:
+    - MinGW (g++) with C++11 support
+    - SFML 2.x (audio and system libraries)
+    - Windows (uses windows.h and conio.h)
+
+  Command:
+    g++ duckduckplay.cpp -o duckduckplay.exe
+        -I<sfml_include_folder>
+        -L<sfml_lib_folder>
+        -lsfml-audio -lsfml-system
+
+  Runtime DLLs needed in the same folder as the .exe:
+    sfml-audio-2.dll
+    sfml-system-2.dll
+    openal32.dll
+    libgcc_s_seh-1.dll
+    libstdc++-6.dll
+    libwinpthread-1.dll
+
+================================================================================
+12. FILE REFERENCE
+================================================================================
+
+  duckduckplay.cpp       Main source code (~1985 lines)
+  duckduckplay.exe       Compiled executable
+
+  data/playlist.csv      Song library (Title,Artist,Album,Genre,Year,Duration,
+                         FilePath) - auto-created
+  data/history.csv       Play history - auto-created
+
+  lyrics/*.csv           KTV lyrics files (12 songs):
+                           alipin.csv
+                           breakin_my_heart.csv
+                           human_nature.csv
+                           incomplete.csv
+                           knocks_me_off_my_feet.csv
+                           lead_me_lord.csv
+                           lifetime.csv
+                           never_gonna_give_you_up.csv
+                           on_bended_knee.csv
+                           rude.csv
+                           shape_of_my_heart.csv
+                           wannabe.csv
+
+  music/*.mp3            18 MP3 audio files
+
+  lib*.dll / sfml*.dll   MinGW and SFML runtime libraries
+  openal32.dll           OpenAL audio library (required by SFML)
+
+  archive/               Older version using WinMM PlaySound API (WAV only)
+
+================================================================================
